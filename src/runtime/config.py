@@ -36,8 +36,8 @@ MODEL_PROVIDERS: list[dict] = [
     {
         "name": "kimi",
         "api_key_env": "CUSTOM_PROVIDER_1_API_KEY",
-        "default_base_url": "https://api.moonshot.ai/v1",
-        "models": ["kimi-k3.1-pro"],
+        "default_base_url": "https://api.fisf-fdu.org/",
+        "models": ["k3.1-pro"],
     },
     {
         "name": "modelscope",
