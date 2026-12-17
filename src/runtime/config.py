@@ -24,15 +24,21 @@ USER_AGENT = (
 # 移动整个 {...} 配置块即可调整优先级。例如把 custom_2 移到最前面就会优先使用它。
 #
 # 除内置供应商外，最多可接入两个兼容 OpenAI Chat Completions 的端点，无需修改工作流。
-# 1. 找到下方的 custom_1 或 custom_2，在 default_base_url 中直接填写接口根地址，
+# 1. 找到下方的 kimi 或 custom_2，在 default_base_url 中直接填写接口根地址，
 #    例如 "https://api.example.com/v1"，不含 /chat/completions。
 # 2. 在 models 中填写实际模型 ID，例如 ["model-a", "model-b"]。
 #    name 可以改名，请保持唯一（同名会合并模型）。不要改动 api_key_env。
 # 3. 在仓库 Settings → Secrets and variables → Actions 中只需添加对应的 API Key。
-#    custom_1 使用 CUSTOM_PROVIDER_1_API_KEY，custom_2 使用 CUSTOM_PROVIDER_2_API_KEY。
+#    kimi 使用 CUSTOM_PROVIDER_1_API_KEY，custom_2 使用 CUSTOM_PROVIDER_2_API_KEY。
 #    本地运行时设置同名环境变量。不要把 API Key 写进代码。
 # 缺少密钥、地址或模型时自动跳过。将 models 设为 [] 即可停用该供应商。
 MODEL_PROVIDERS: list[dict] = [
+    {
+        "name": "kimi",
+        "api_key_env": "CUSTOM_PROVIDER_1_API_KEY",
+        "default_base_url": "https://api.moonshot.cn/v1",
+        "models": ["kimi-k3.1-pro"],
+    },
     {
         "name": "modelscope",
         "api_key_env": "DASHSCOPE_API_KEY",
@@ -61,12 +67,6 @@ MODEL_PROVIDERS: list[dict] = [
             "gemini-2.5-flash",
             "gemini-3-flash-preview",
         ],
-    },
-    {
-        "name": "custom_1",
-        "api_key_env": "CUSTOM_PROVIDER_1_API_KEY",
-        "default_base_url": "",
-        "models": [],
     },
     {
         "name": "custom_2",
