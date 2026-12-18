@@ -202,6 +202,7 @@ function _getLectures(courseId) {
   `, [courseId]);
   return _sortLectureRows(rows).map((r) => {
     r.state = _deriveState(r);
+    r.hasTranscript = Boolean(r.transcript?.trim());
     delete r.transcript;
     return r;
   });

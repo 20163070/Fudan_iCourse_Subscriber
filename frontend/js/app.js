@@ -659,6 +659,12 @@ document.addEventListener("alpine:init", () => {
       this.doSearch();
     },
 
+    async refreshCourse() {
+      const courseId = this.currentCourse.course_id;
+      await this.refresh();
+      if (this.view === "courses") this._go("lectures", {courseId});
+    },
+
     async refresh() {
       const c = _loadCreds();
       if (c) { await this._loadDB(c); this._toast("Refreshed", "success"); }
