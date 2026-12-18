@@ -160,7 +160,9 @@ async function _loadFromShardManifest(manifest, owner, repo, password, token, pr
   var downloaded = 0;
   for (var i = 0; i < total; i++) {
     var shardMeta = index.shards[i];
-    var entry = manifest.shards.find(function (s) { return s.name === shardMeta.name; });
+    var entry = manifest.rawPrefix
+      ? { name: shardMeta.name, sha: manifest.rawPrefix + shardMeta.name }
+      : manifest.shards.find(function (s) { return s.name === shardMeta.name; });
     if (!entry) {
       console.warn("Shard listed in index but missing from tree:", shardMeta.name);
       continue;

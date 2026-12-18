@@ -44,6 +44,17 @@ async function _getLatestCommitSha(owner, repo, branch, token) {
 }
 
 async function _fetchBlobBytes(owner, repo, blobSha, token) {
+  if (blobSha.startsWith("raw:")) {
+    const [, branch, stamp, filename] = blobSha.split(":");
+    if (!/^[\w.-]+\.enc$/.test(filename)) throw new Error("Invalid shard name");
+    const path = filename === "icourse-index.enc" ? filename : "shards/" + filename;
+    const url = "https://raw.githubusercontent.com/" +
+      [owner, repo, decodeURIComponent(branch)].map(encodeURIComponent).join("/") +
+      "/data/" + path + "?v=" + stamp;
+    const res = await fetch(url, { credentials: "omit" });
+    if (!res.ok) throw new Error("读取加密笔记失败 HTTP " + res.status);
+    return new Uint8Array(await res.arrayBuffer());
+  }
   const res = await fetch(
     `${_GH_API}/repos/${owner}/${repo}/git/blobs/${blobSha}`,
     {
@@ -59,6 +70,12 @@ async function _fetchBlobBytes(owner, repo, blobSha, token) {
 }
 
 async function _fetchShardManifest(owner, repo, branch, token) {
+  if (!token) {
+    // The encrypted index already lists all shards. No REST API quota needed.
+    const rawPrefix = "raw:" + encodeURIComponent(branch) + ":" + Date.now() + ":";
+    return { format: "sharded", commitSha: rawPrefix, rawPrefix,
+             index: { sha: rawPrefix + "icourse-index.enc" }, shards: [] };
+  }
   // Walk the data branch tree to find icourse-index.enc + every shard file.
   // Returns:
   //   { commitSha, format: "sharded" | "legacy",
