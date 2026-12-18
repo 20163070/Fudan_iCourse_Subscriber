@@ -13,6 +13,7 @@ AudioDownloader.  This file does only orchestration:
 Anything more interesting belongs in one of ``src/*`` modules.
 """
 
+import os
 import time
 import traceback
 
@@ -168,8 +169,11 @@ def _drive_lectures(client: ICourseClient, db: Database,
     first_course, _, first_lec = all_lectures[0]
     runner.prefetch_first(first_course, str(first_lec["sub_id"]))
 
+    started = time.monotonic()
     for i, (course_id, course_title, lecture) in enumerate(all_lectures):
         sub_id = str(lecture["sub_id"])
+        if time.monotonic() - started > 4 * 3600:
+            break
         next_info: tuple[str, str] | None = None
         if i + 1 < len(all_lectures):
             next_course, _, next_lec = all_lectures[i + 1]
@@ -197,6 +201,8 @@ def _drive_lectures(client: ICourseClient, db: Database,
             # PPTPipeline.submit released the cache.
             scheduler.image_cache.discard(sub_id)
             scheduler.audio_downloader.release(sub_id)
+        if len(email_items) >= 3:
+            _send_email(emailer, db, reporter, email_items)
 
 
 def _send_email(emailer: Emailer | None, db: Database, reporter: Reporter,
@@ -216,17 +222,43 @@ def _send_email(emailer: Emailer | None, db: Database, reporter: Reporter,
                 })
         reporter.email_recovered_unsent(len(unsent))
 
-    if not (emailer and email_items):
+    if not email_items:
         return
-    try:
-        reporter.email_summary(len(email_items))
-        if emailer.send(email_items):
-            db.mark_emailed_batch([item["sub_id"] for item in email_items])
-        else:
+    if not emailer:
+        raise RuntimeError("Missing SMTP configuration for pending notes")
+    while email_items:
+        batch = email_items[:5]
+        reporter.email_summary(len(batch))
+        if not emailer.send(batch):
             reporter.email_failed()
-    except Exception:
-        reporter.info("[Email] Failed to send:")
-        traceback.print_exc()
+            raise RuntimeError("SMTP delivery failed, notes kept for next run")
+        db.mark_emailed_batch([item["sub_id"] for item in batch])
+        del email_items[:len(batch)]
+
+
+def _batch(lectures, db, run_number, limit=6):
+    """Rotate the first course and give each course one slot per round."""
+    groups = {}
+    for item in lectures:
+        groups.setdefault(item[0], []).append(item)
+    if not groups:
+        return []
+    queues = list(groups.values())
+    offset = ((run_number - 1) * limit) % len(queues)
+    queues = queues[offset:] + queues[:offset]
+    def priority(item):
+        row = db.get_lecture(str(item[2]["sub_id"])) or {}
+        return (row.get("error_count") or 0, not row.get("transcript"))
+    for queue in queues:
+        queue.sort(key=priority)
+    result = []
+    while queues and len(result) < limit:
+        for queue in queues:
+            result.append(queue.pop(0))
+            if len(result) == limit:
+                break
+        queues = [q for q in queues if q]
+    return result
 
 
 def _crawl_semester_catalog(client: ICourseClient, db: Database,
@@ -307,15 +339,20 @@ def run():
     corrected = db.sync_dates_from_sub()
     if corrected:
         print(f"  [Date] Synced {corrected} lecture date(s) from sub_title", flush=True)
-    transcriber = Transcriber()
-    summarizer = Summarizer() if config.COURSE_IDS else None
     emailer = Emailer() if (
         config.SMTP_EMAIL and config.SMTP_PASSWORD
     ) else None
 
+    email_items: list = []
+    if config.COURSE_IDS or os.getenv("MAIL_ONLY") == "1":
+        _send_email(emailer, db, reporter, email_items)
+    if os.getenv("MAIL_ONLY") == "1":
+        reporter.info("[Email] Pending queue drained.")
+        return
+    transcriber = Transcriber()
+    summarizer = Summarizer() if config.COURSE_IDS else None
     vpn = login_with_retry()
     client = ICourseClient(vpn)
-    email_items: list = []
 
     # Discover new semesters every run; only fetch catalogs not yet stored.
     _crawl_semester_catalog(client, db, reporter)
@@ -330,6 +367,9 @@ def run():
 
     try:
         all_lectures = _enumerate_lectures(client, db, reporter)
+        total = len(all_lectures)
+        all_lectures = _batch(all_lectures, db, int(os.getenv("GITHUB_RUN_NUMBER", "1")))
+        reporter.info(f"[Batch] Processing {len(all_lectures)} of {total} pending lectures")
         _drive_lectures(
             client, db, scheduler, transcriber, summarizer, reporter,
             all_lectures, email_items,
