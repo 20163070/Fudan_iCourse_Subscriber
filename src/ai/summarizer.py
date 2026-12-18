@@ -84,7 +84,8 @@ class Summarizer:
                 "Set at least one provider's API key (e.g. DASHSCOPE_API_KEY)."
             )
         self._clients = {
-            p["name"]: OpenAI(api_key=p["api_key"], base_url=p["base_url"])
+            p["name"]: OpenAI(api_key=p["api_key"], base_url=p["base_url"],
+                              max_retries=0 if p["name"] == "kimi" else 2)
             for p in self.providers
         }
 
@@ -108,6 +109,8 @@ class Summarizer:
         if not response.choices:
             raise ValueError("API returned empty choices — likely content filter or quota exceeded")
         result = response.choices[0].message.content
+        if not result or not result.strip() or response.choices[0].finish_reason == "length":
+            raise ValueError("Empty or truncated summary")
         elapsed = time.time() - t0
         # Token usage helps explain run cost — every provider's billing is
         # token-based, and rate-limit decisions key off prompt size much
@@ -130,6 +133,32 @@ class Summarizer:
             )
         return result
 
+    def _kimi_parts(self, client, model, title, content, limit=9000):
+        """Keep gateway requests short. Persist only complete sets of notes."""
+        parts = []
+        while len(content) > limit:
+            cut = max(content.rfind(c, limit // 2, limit) for c in "\n。！？. ")
+            end = cut + 1 if cut >= 0 else limit
+            parts.append(content[:end])
+            content = content[end:]
+        if content.strip():
+            parts.append(content)
+        notes = []
+        for i, part in enumerate(parts, 1):
+            if not part.strip():
+                continue
+            label = f"{title}（第{i}/{len(parts)}段）" if len(parts) > 1 else title
+            try:
+                note = self._call_llm(client, model, label, part)
+            except Exception as exc:
+                if (getattr(exc, "status_code", None) not in (504, 524)
+                        or limit <= 4500 or len(part) <= 4500):
+                    raise
+                print("[Summarizer] Gateway timeout, retrying shorter sections")
+                note = self._kimi_parts(client, model, label, part, 4500)
+            notes.append(note)
+        return "\n\n".join(notes)
+
     def summarize(self, title: str, content: str) -> tuple[str, str]:
         """Summarize lecture, trying providers in MODEL_PROVIDERS order.
 
@@ -147,7 +176,8 @@ class Summarizer:
             for model in provider["models"]:
                 model_id = f"{provider['name']}/{model}"
                 try:
-                    result = self._call_llm(client, model, title, content)
+                    call = self._kimi_parts if provider["name"] == "kimi" else self._call_llm
+                    result = call(client, model, title, content)
                     return (result, model_id)
                 except Exception as e:
                     print(f"[Summarizer] {model_id} failed: "
