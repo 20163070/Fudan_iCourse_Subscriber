@@ -26,56 +26,14 @@ async function _gunzip(compressedBytes) {
   return result;
 }
 
-/* ── IndexedDB cache for decrypted shards (keyed by git blob sha) ────
-   Shard contents are content-addressed: a shard's git blob sha changes
-   only when its bytes change, so we can keep decrypted bytes around and
-   skip the network + decrypt + decompress chain on subsequent loads.
-*/
-var _idbName = "ics_cache_v2";
-// Cache the open Promise — every shard load fires _idbGet + _idbPut, and
-// without this each call opens its own connection.  Reopening costs ~10ms
-// on cold caches and accumulates fast over 100+ shard reads.
-var _idbPromise = null;
-
-function _idbOpen() {
-  if (_idbPromise) return _idbPromise;
-  _idbPromise = new Promise(function(resolve, reject) {
-    var req = indexedDB.open(_idbName, 1);
-    req.onupgradeneeded = function() { req.result.createObjectStore("blobs"); };
-    req.onsuccess = function() { resolve(req.result); };
-    req.onerror = function() {
-      // Don't cache failed opens — next call retries cleanly.
-      _idbPromise = null;
-      reject(req.error);
-    };
-  });
-  return _idbPromise;
-}
-
-async function _idbGet(key) {
-  var db = await _idbOpen();
-  return new Promise(function(resolve) {
-    var tx = db.transaction("blobs", "readonly");
-    var req = tx.objectStore("blobs").get(key);
-    req.onsuccess = function() { resolve(req.result || null); };
-    req.onerror = function() { resolve(null); };
-  });
-}
-
-async function _idbPut(key, value) {
-  var db = await _idbOpen();
-  return new Promise(function(resolve) {
-    var tx = db.transaction("blobs", "readwrite");
-    tx.objectStore("blobs").put(value, key);
-    tx.oncomplete = function() { resolve(); };
-    tx.onerror = function() { resolve(); };
-  });
-}
-
-/* ── Credential helpers (localStorage) ── */
+// Keep decrypted data and credentials in this page only.
+const _notesCache = new Map();
+const _idbGet = async key => _notesCache.get(key) || null;
+const _idbPut = async (key, value) => { _notesCache.set(key, value); };
+let _credentials = null;
+const _loadCreds = () => _credentials;
+const _saveCreds = c => { _credentials = c; };
 const _LS = "ics_";
-const _loadCreds = () => { try { return JSON.parse(localStorage.getItem(_LS + "creds")); } catch { return null; } };
-const _saveCreds = (c) => localStorage.setItem(_LS + "creds", JSON.stringify(c));
 const _loadSettings = () => { try { return JSON.parse(localStorage.getItem(_LS + "settings")) || {}; } catch { return {}; } };
 const _saveSettings = (s) => localStorage.setItem(_LS + "settings", JSON.stringify(s));
 /* Starred-course IDs are per-browser (localStorage). The school side
@@ -705,6 +663,11 @@ document.addEventListener("alpine:init", () => {
     },
 
     async testAndSave() {
+      if (!this.setup.stuid.trim() || !this.setup.uispsw) {
+        this.setupError = "请填写学号和 UIS 密码。";
+        return;
+      }
+      this.setup.stuid = this.setup.stuid.trim();
       this.setupTesting = true; this.setupError = "";
       try {
         var manifest = await ICS.github.fetchShardManifest(
@@ -757,7 +720,7 @@ document.addEventListener("alpine:init", () => {
     clearAllData() {
       if (!confirm("Clear all saved credentials?")) return;
       this.agent?.clearCredentials();
-      localStorage.removeItem(_LS + "creds");
+      _credentials = null;
       localStorage.removeItem(_LS + "settings");
       localStorage.removeItem(_LS + "lastSubscribed");
       for (var i = localStorage.length - 1; i >= 0; i--) {
@@ -770,7 +733,7 @@ document.addEventListener("alpine:init", () => {
         _idbPromise.then(function(db) { try { db.close(); } catch (e) {} });
         _idbPromise = null;
       }
-      indexedDB.deleteDatabase(_idbName);
+      _notesCache.clear();
       this.view = "setup";
       this.setup = { token: "", stuid: "", uispsw: "" };
     },
