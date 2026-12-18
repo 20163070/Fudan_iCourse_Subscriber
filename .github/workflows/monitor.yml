@@ -1,0 +1,74 @@
+name: iCourse hourly health check
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: icourse-health
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the latest subscription and recover transient failures
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import datetime as dt, json, os, re, subprocess, sys
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def gh(*args):
+              return subprocess.check_output(["gh", *args], text=True)
+          def api(path):
+              return json.loads(gh("api", f"repos/{repo}/actions/{path}"))
+          def alert(reason):
+              print("::error::" + reason)
+              sys.exit(1)
+          for workflow in ("check.yml", "single_run.yml"):
+              state = api(f"workflows/{workflow}")["state"]
+              if workflow == "check.yml" and state != "active":
+                  alert("Subscription disabled. Review Actions settings.")
+              runs = api(f"workflows/{workflow}/runs?per_page=1")["workflow_runs"]
+              if not runs:
+                  continue
+              run = runs[0]
+              age = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
+              if run["status"] != "completed":
+                  if age > dt.timedelta(hours=8) and run["run_attempt"] == 1:
+                      alert("A workflow has been queued or running for over 8 hours.")
+                  print("Processing already active. No new run needed.")
+                  sys.exit(0)
+              if workflow == "check.yml":
+                  latest, elapsed = run, age
+          if "latest" not in globals() or elapsed > dt.timedelta(hours=36):
+              alert("No recent subscription run. Review the daily schedule.")
+          rid = str(latest["id"])
+          print(latest["html_url"], latest["conclusion"])
+          if latest["conclusion"] == "cancelled":
+              sys.exit(0)
+          jobs = api(f"runs/{rid}/jobs")["jobs"]
+          job = next(j for j in jobs if j["name"] == "check")
+          steps = {s["name"]:s["conclusion"] for s in job["steps"]}
+          if steps.get("Run") and steps["Run"] != "skipped" and steps.get("Deploy database to data branch") != "success":
+              alert("Database persistence failed. Avoid duplicate deliveries.")
+          log = gh("run","view",rid,"-R",repo,"--job",str(job["id"]),"--log")
+          if latest["conclusion"] == "success" and "ERROR processing " not in log:
+              print("Healthy")
+              sys.exit(0)
+          if latest["run_attempt"] > 1 or elapsed > dt.timedelta(hours=20):
+              alert("Unresolved failure. Automatic retry limit reached.")
+          if re.search(r"NameError|TypeError|ValueError|SyntaxError|AttributeError|AuthenticationError|SecondFactorError|Invalid credentials|Error code: 40[123]|SMTP delivery failed|Decryption failed",log,re.I):
+              alert("Check application code, credentials, or provider status.")
+          if not re.search(r"ReadTimeout|ConnectionError|APITimeoutError|timed out|Error code: (429|50[234]|524)|Temporary failure|Connection reset",log,re.I):
+              alert("Unexpected error. Inspect the linked job.")
+          if latest["head_sha"] != os.environ["GITHUB_SHA"]:
+              alert("Workflow changed since failure. Do not rerun outdated code.")
+          gh("run","rerun",rid,"-R",repo)
+          print("Requested one retry. Next hourly check verifies the result.")
