@@ -727,16 +727,7 @@ document.addEventListener("alpine:init", () => {
         var key = localStorage.key(i);
         if (key && key.startsWith(_LS + "lastSubscribed:")) localStorage.removeItem(key);
       }
-      // Close the cached connection before deleting — Chrome/Firefox block
-      // deleteDatabase indefinitely while any handle is still open.
-      if (_idbPromise) {
-        _idbPromise.then(function(db) { try { db.close(); } catch (e) {} });
-        _idbPromise = null;
-      }
-      _notesCache.clear();
-      this.view = "setup";
-      this.setup = { token: "", stuid: "", uispsw: "" };
-    },
+      window.location.reload();    },
 
     // ── Subscriptions editor (three-column) ──────────────────────────
     _subscriptionCacheKey() {
