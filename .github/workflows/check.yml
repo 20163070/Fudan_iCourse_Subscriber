@@ -7,6 +7,10 @@ on:
     - cron: "36 11 * * *"
   workflow_dispatch:
     inputs:
+      catch_up:
+        description: "Additional batches for existing backlog (0 to 23)"
+        type: number
+        default: 0
       mail_only:
         description: "Only send previously completed, unsent notes"
         type: boolean
@@ -180,6 +184,7 @@ jobs:
           fi
 
       - name: Run
+        id: lectures
         timeout-minutes: 350
         env:
           USE_OFFICIAL_TRANSCRIPT: "1"
@@ -273,6 +278,27 @@ jobs:
           git commit -q -m "chore: update encrypted database (sharded v2)"
           git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
           git push --force origin data
+
+    outputs:
+      more: ${{ steps.lectures.outputs.continue_batch }}
+
+  continue-backlog:
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      needs.check.outputs.more == 'true' && inputs.catch_up > 0 && inputs.catch_up <= 23
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Continue after database upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEFT: ${{ inputs.catch_up }}
+        run: |
+          [[ "$LEFT" =~ ^[0-9]+$ ]] || exit 1
+          gh workflow run check.yml -R "$GITHUB_REPOSITORY" --ref main -f catch_up="$((LEFT - 1))" -f mail_only=false
 
   request-cleanup:
     needs: check

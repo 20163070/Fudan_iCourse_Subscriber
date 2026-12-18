@@ -105,6 +105,18 @@ class LectureRunner:
                 return None
             return existing["summary"]
 
+        # A failed summary already passed transcription and OCR.
+        if (existing and existing.get("error_stage") == "summarize"
+                and (existing.get("transcript") or "").strip()):
+            self._schedule_next(next_info)
+            self._reporter.info("[Retry] Reusing stored transcript and slides")
+            summary = self._summarize(sub_id, course_title, existing["transcript"], None)
+            if summary:
+                self._db.mark_processed(sub_id)
+                self._db.clear_error(sub_id)
+                self._reporter.lecture_done(course_title, sub_title, time.time() - t_start)
+            return summary
+
         # ── Phase B — submit PPT pipeline (fetch + dedup, no OCR yet) ──
         # OCR is deferred (defer_ocr=True) so ASR in Phase D gets exclusive
         # CPU.  OCR will be submitted in Phase E (handle.drain()).

@@ -122,7 +122,9 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
                 if lec.get("has_playback")
                 and str(lec["sub_id"]) not in known_processed
             ]
-            unprocessed = db.get_unprocessed_lectures(course_id)
+            unprocessed = db.get_unprocessed_lectures(course_id, max_errors=2**31-1)
+            unprocessed = [u for u in unprocessed if
+                           (u.get("error_count") or 0) < 3 or u.get("error_stage") == "summarize"]
             new_ids = {str(lec["sub_id"]) for lec in new_lectures}
             retry_only = [
                 {"sub_id": u["sub_id"], "sub_title": u["sub_title"],
@@ -167,7 +169,12 @@ def _drive_lectures(client: ICourseClient, db: Database,
     )
 
     first_course, _, first_lec = all_lectures[0]
-    runner.prefetch_first(first_course, str(first_lec["sub_id"]))
+    def cached(lec):
+        row = db.get_lecture(str(lec["sub_id"])) or {}
+        return row.get("error_stage") == "summarize" and bool((row.get("transcript") or "").strip())
+
+    if not cached(first_lec):
+        runner.prefetch_first(first_course, str(first_lec["sub_id"]))
 
     started = time.monotonic()
     for i, (course_id, course_title, lecture) in enumerate(all_lectures):
@@ -177,7 +184,8 @@ def _drive_lectures(client: ICourseClient, db: Database,
         next_info: tuple[str, str] | None = None
         if i + 1 < len(all_lectures):
             next_course, _, next_lec = all_lectures[i + 1]
-            next_info = (next_course, str(next_lec["sub_id"]))
+            if not cached(next_lec):
+                next_info = (next_course, str(next_lec["sub_id"]))
 
         _check_session(client)
         try:
@@ -237,27 +245,41 @@ def _send_email(emailer: Emailer | None, db: Database, reporter: Reporter,
 
 
 def _batch(lectures, db, run_number, limit=6):
-    """Rotate the first course and give each course one slot per round."""
-    groups = {}
+    """Interleave summary retries with waiting lectures across courses."""
+    from collections import deque
+    groups = [{}, {}]
+    seen = set()
     for item in lectures:
-        groups.setdefault(item[0], []).append(item)
-    if not groups:
-        return []
-    queues = list(groups.values())
-    offset = ((run_number - 1) * limit) % len(queues)
-    queues = queues[offset:] + queues[:offset]
-    def priority(item):
-        row = db.get_lecture(str(item[2]["sub_id"])) or {}
-        return (row.get("error_count") or 0, not row.get("transcript"))
-    for queue in queues:
-        queue.sort(key=priority)
+        sid = str(item[2]["sub_id"])
+        if sid in seen:
+            continue
+        seen.add(sid)
+        row = db.get_lecture(sid) or {}
+        if row.get("processed_at"):
+            continue
+        bucket = 0 if row.get("error_stage") == "summarize" else 1
+        priority = (row.get("error_count") or 0, not row.get("transcript"))
+        groups[bucket].setdefault(item[0], []).append((priority, item))
+
+    def rotate(group):
+        queues = deque(deque(item for _, item in sorted(rows, key=lambda pair: pair[0]))
+                       for rows in group.values())
+        if queues:
+            queues.rotate(-((run_number - 1) % len(queues)))
+        while queues:
+            queue = queues.popleft()
+            yield queue.popleft()
+            if queue:
+                queues.append(queue)
+
+    streams = deque(rotate(g) for g in groups)
     result = []
-    while queues and len(result) < limit:
-        for queue in queues:
-            result.append(queue.pop(0))
-            if len(result) == limit:
-                break
-        queues = [q for q in queues if q]
+    while streams and len(result) < limit:
+        stream = streams.popleft()
+        item = next(stream, None)
+        if item is not None:
+            result.append(item)
+            streams.append(stream)
     return result
 
 
@@ -379,7 +401,16 @@ def run():
         scheduler.shutdown()
 
     _send_email(emailer, db, reporter, email_items)
+    completed = sum(bool((db.get_lecture(str(lec["sub_id"])) or {}).get("processed_at"))
+                    for _, _, lec in all_lectures)
+    remaining = total - completed
+    reporter.info(f"[Batch] Completed {completed}, remaining {remaining}")
+    if os.getenv("GITHUB_OUTPUT") and completed and remaining > 0:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as out:
+            print("continue_batch=true", file=out)
     reporter.run_footer()
+    if all_lectures and not completed:
+        raise RuntimeError("No progress in this batch. Inspect lecture errors before continuing.")
 
 
 if __name__ == "__main__":
