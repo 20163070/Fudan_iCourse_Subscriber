@@ -18,6 +18,7 @@ function _ghHeaders(token) {
 
 function _detectRepo() {
   const host = location.hostname;
+  if (location.origin === "http://127.0.0.1:18637") return {owner:"20163070", repo:"Fudan_iCourse_Subscriber"};
   const path = location.pathname;
   if (host.endsWith(".github.io")) {
     const owner = host.replace(".github.io", "");

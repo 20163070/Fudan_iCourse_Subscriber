@@ -799,16 +799,17 @@
             </template>
           </select>
         </label>
+        <p x-show="agent.form.provider === 'localKimi'" class="text-xs text-blue-700">使用本机 Kimi 转接服务。无需填写密钥，提问及检索到的资料会发往 api.fisf-fdu.org。</p>
         <label>OpenAI 兼容 API 地址
-          <input type="url" x-model="agent.form.url" placeholder="https://example.com/v1">
+          <input type="url" x-model="agent.form.url" :readonly="agent.form.provider === 'localKimi'" placeholder="https://example.com/v1">
         </label>
         <label>模型 ID
-          <input type="text" x-model="agent.form.model" autocomplete="off">
+          <input type="text" x-model="agent.form.model" :readonly="agent.form.provider === 'localKimi'" autocomplete="off">
         </label>
-        <label>API key
+        <label x-show="agent.form.provider !== 'localKimi'">API key
           <input type="password" x-model="agent.form.apiKey" autocomplete="off">
         </label>
-        <label class="agent-remember">
+        <label class="agent-remember" x-show="agent.form.provider !== 'localKimi'">
           <input type="checkbox" x-model="agent.form.rememberKey"> 在此浏览器记住 API key
         </label>
         <details>

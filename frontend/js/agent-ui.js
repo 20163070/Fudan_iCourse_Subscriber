@@ -11,7 +11,7 @@ const readingViews = ["courses", "lectures", "detail"];
 const desktopQuery = "(min-width: 760px), (min-width: 600px) and (pointer: fine)";
 const maxPaneWidth = () => window.innerWidth - 310;
 const quote = value => JSON.stringify(value);
-const ready = config => Boolean(config.url && config.model && (config.provider === "custom" || config.apiKey));
+const ready = config => Boolean(config.url && config.model && (["custom","localKimi"].includes(config.provider) || config.apiKey));
 const delay = () => new Promise(resolve => setTimeout(resolve, 0));
 const historyDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "short", day: "numeric",
@@ -68,6 +68,7 @@ export async function makeAgentUI(app) {
         !Number.isSafeInteger(value.contextTokens) || (value.contextTokens !== 0 && value.contextTokens < 16384)) {
       throw new ModelRequestError("字符预算至少为 16000。模型窗口请填 0 或至少 16384 token。", "configuration");
     }
+    if (value.provider === "localKimi") return { ...value, ...presets.localKimi, apiKey: "", rememberKey: false };
     if (value.url || value.model || value.apiKey) {
       if (!value.model) throw new ModelRequestError("请输入模型 ID。", "configuration");
       modelUrl(value.url);

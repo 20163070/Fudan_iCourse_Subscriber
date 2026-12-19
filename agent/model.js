@@ -2,6 +2,7 @@ import { modelTools, parseCall } from "./contract.js";
 import { readChatStream } from "./stream.js";
 
 export const presets = {
+  localKimi: { label: "Kimi（本机 FISF）", url: "http://127.0.0.1:18637", model: "k3.1-pro", contextTokens: 1048576 },
   custom: { label: "自定义", url: "", model: "", contextTokens: 0 },
   openai: { label: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-5.6-terra", contextTokens: 1050000 },
   deepseek: { label: "DeepSeek", url: "https://api.deepseek.com", model: "deepseek-flash", contextTokens: 1000000 },
@@ -10,8 +11,8 @@ export const presets = {
 };
 
 export const defaultConfig = {
-  provider: "custom", url: "", model: "", apiKey: "", rememberKey: false,
-  contextChars: 1500000, contextTokens: 0,
+  provider: "localKimi", ...presets.localKimi, apiKey: "", rememberKey: false,
+  contextChars: 1500000,
 };
 
 export class ModelRequestError extends Error {
@@ -61,6 +62,7 @@ export async function requestModel(config, tools, messages, signal, maxTokens = 
       stream: true, [limitKey]: maxTokens, ...reasoning }),
   }).catch(error => {
     if (signal?.aborted) throw error;
+    if (config.provider === "localKimi") throw new ModelRequestError("请在配置好的电脑上双击「打开课程问答.cmd」，并允许浏览器访问本地网络。", "connection");
     throw new ModelRequestError("无法访问模型端点。请检查地址、网络和浏览器跨域支持。", "connection");
   });
   if (!response.ok) {
